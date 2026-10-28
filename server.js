@@ -11,12 +11,11 @@ const httpServer = http.createServer(app);
 
 const PORT = process.env.PORT || 8870;
 const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN;
-const ANNOUNCED_IP = process.env.MEDIASOUP_ANNOUNCED_IP;
+const ANNOUNCED_IPV6 = process.env.MEDIASOUP_ANNOUNCED_IPV6;
 
-// Configure the public address and frontend origin before starting.
-if (!FRONTEND_ORIGIN || !ANNOUNCED_IP) {
+if (!FRONTEND_ORIGIN || !ANNOUNCED_IPV6) {
   throw new Error(
-    "Set FRONTEND_ORIGIN and MEDIASOUP_ANNOUNCED_IP in .env"
+    "Set FRONTEND_ORIGIN and MEDIASOUP_ANNOUNCED_IPV6 in .env"
   );
 }
 
@@ -104,15 +103,21 @@ async function createWebRtcTransport(socket) {
     listenInfos: [
       {
         protocol: "udp",
-        ip: "0.0.0.0",
-        announcedAddress: ANNOUNCED_IP,
-        portRange: { min: 40000, max: 49999 },
+        ip: "::",
+        announcedAddress: ANNOUNCED_IPV6,
+        portRange: {
+          min: 40000,
+          max: 49999,
+        },
       },
       {
         protocol: "tcp",
-        ip: "0.0.0.0",
-        announcedAddress: ANNOUNCED_IP,
-        portRange: { min: 40000, max: 49999 },
+        ip: "::",
+        announcedAddress: ANNOUNCED_IPV6,
+        portRange: {
+          min: 40000,
+          max: 49999,
+        },
       },
     ],
     enableUdp: true,
@@ -124,7 +129,11 @@ async function createWebRtcTransport(socket) {
   peer.transports.set(transport.id, transport);
 
   transport.on("dtlsstatechange", (state) => {
-    if (state === "closed") transport.close();
+    console.log(`Transport ${transport.id} DTLS state:`, state);
+
+    if (state === "closed") {
+      transport.close();
+    }
   });
 
   transport.on("close", () => {
@@ -225,57 +234,18 @@ io.on("connection", (socket) => {
   // 2. Create a send or receive transport.
   socket.on("createWebRtcTransport", async (payload = {}, callback) => {
     try {
-      console.log("📡 Creating WebRTC transport for:", socket.id);
-      console.log("Worker closed:", worker.closed);
-      console.log("Router closed:", router.closed);
+      console.log("Creating IPv6 WebRTC transport for:", socket.id);
       console.log("Transport direction:", payload.direction);
 
       if (worker.closed || router.closed) {
         throw new Error("Mediasoup worker or router is closed.");
       }
 
-      const transport = await router.createWebRtcTransport({
-        listenInfos: [
-          {
-            protocol: "udp",
-            ip: "0.0.0.0",
-            announcedAddress: ANNOUNCED_IP,
-          },
-          {
-            protocol: "tcp",
-            ip: "0.0.0.0",
-            announcedAddress: ANNOUNCED_IP,
-          },
-        ],
-        enableUdp: true,
-        enableTcp: true,
-        preferUdp: true,
-      });
+      const transport = await createWebRtcTransport(socket);
 
-      const peer = peers.get(socket.id);
+      console.log("WebRTC transport created:", transport.id);
 
-      if (!peer) {
-        transport.close();
-        throw new Error("Join the room before creating a transport.");
-      }
-
-      peer.transports.set(transport.id, transport);
-
-      transport.on("dtlsstatechange", (state) => {
-        console.log(`Transport ${transport.id} DTLS state:`, state);
-
-        if (state === "closed") {
-          transport.close();
-        }
-      });
-
-      transport.on("close", () => {
-        peer.transports.delete(transport.id);
-      });
-
-      console.log("✅ WebRTC transport created:", transport.id);
-
-      callback({
+      reply(callback, {
         id: transport.id,
         iceParameters: transport.iceParameters,
         iceCandidates: transport.iceCandidates,
@@ -283,14 +253,12 @@ io.on("connection", (socket) => {
         sctpParameters: transport.sctpParameters,
       });
     } catch (error) {
-      console.error("❌ createWebRtcTransport failed:", error);
+      console.error("createWebRtcTransport failed:", error);
 
-      if (typeof callback === "function") {
-        callback({
-          ok: false,
-          error: error.message,
-        });
-      }
+      reply(callback, {
+        ok: false,
+        error: error.message,
+      });
     }
   });
 
